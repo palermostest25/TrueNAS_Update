@@ -1,0 +1,17 @@
+# TrueNAS: Apps → Discover Apps → ⋮ → Install via YAML, paste this, then edit
+# the values marked with ← and click Save.
+services:
+  app-updater:
+    image: ghcr.io/palermostest25/truenas-app-updater:latest
+    restart: unless-stopped
+    ports:
+      - "8095:8080"                     # ← open http://<nas-ip>:8095
+    environment:
+      TZ: "Europe/London"               # ← your timezone (the nightly run uses it)
+      TRUENAS_HOST: "192.168.1.10"      # ← your NAS IP (not localhost)
+      TRUENAS_USERNAME: "admin"         # ← or truenas_admin
+      TRUENAS_PASSWORD: "change-me"     # ← the admin password (used for SSH and sudo)
+      # WEB_PASSWORD: "dashboard-pass"  # optional: password-protect the web UI
+      # UPDATE_TIME: "03:00"            # optional: initial nightly time (editable in the UI)
+    volumes:
+      - /mnt/tank/apps/app-updater:/data  # ← any dataset path; holds settings and history

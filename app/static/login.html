@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · App Updater</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css?v=1">
+</head>
+<body>
+  <div class="login">
+    <form class="card login-card" id="form">
+      <div class="brand">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7.5 10 4l6.5 3.5v5L10 16l-6.5-3.5z"/><path d="m10 8.5v4.5M8 10.5l2 2 2-2"/></svg>
+        <span>App Updater</span>
+      </div>
+      <input type="password" id="password" placeholder="Password" autocomplete="current-password" autofocus aria-label="Password">
+      <button class="btn primary" type="submit" id="submit">Sign in</button>
+      <div class="login-error" id="error" role="alert"></div>
+    </form>
+  </div>
+  <script>
+    const form = document.getElementById("form");
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("submit");
+      const error = document.getElementById("error");
+      btn.disabled = true;
+      error.textContent = "";
+      try {
+        const res = await fetch("/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: document.getElementById("password").value }),
+        });
+        if (res.ok) { location.href = "/"; return; }
+        const data = await res.json().catch(() => ({}));
+        error.textContent = data.detail || "Sign in failed";
+      } catch {
+        error.textContent = "Can’t reach the updater";
+      }
+      btn.disabled = false;
+      document.getElementById("password").select();
+    });
+  </script>
+</body>
+</html>

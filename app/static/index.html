@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>App Updater</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css?v=1">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7.5 10 4l6.5 3.5v5L10 16l-6.5-3.5z"/><path d="m10 8.5v4.5M8 10.5l2 2 2-2"/></svg>
+      <span>App Updater</span>
+    </div>
+    <nav class="tabs" aria-label="Sections">
+      <a class="tab" href="#apps" data-view="apps">Apps</a>
+      <a class="tab" href="#activity" data-view="activity">Activity <span class="pulse" id="activityPulse" hidden></span></a>
+      <a class="tab" href="#settings" data-view="settings">Settings</a>
+    </nav>
+    <span class="spacer"></span>
+    <div class="conn" id="conn" title=""><span class="dot"></span><span class="conn-text" id="connText">Connecting…</span></div>
+  </header>
+
+  <main>
+    <!-- ================= Apps ================= -->
+    <section class="view" id="view-apps" hidden>
+      <div class="card banner" id="setupBanner" hidden>
+        <div class="banner-icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6.5 9.5a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-.6.6M9.5 6.5a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l.6-.6"/></svg></div>
+        <div class="banner-body">
+          <div class="banner-title">Connect to your TrueNAS</div>
+          <div class="banner-text">Add the host and admin password so the updater can sign in over SSH.</div>
+        </div>
+        <a class="btn primary sm" href="#settings">Open settings</a>
+      </div>
+
+      <div class="card banner error" id="errorBanner" hidden>
+        <div class="banner-icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 4.5v4M8 11.2v.1"/><circle cx="8" cy="8" r="6.2"/></svg></div>
+        <div class="banner-body">
+          <div class="banner-title" id="errorTitle"></div>
+          <div class="banner-text" id="errorHint"></div>
+        </div>
+        <button class="btn sm" data-action="refresh">Retry</button>
+      </div>
+
+      <div class="card overview">
+        <div class="stat">
+          <div class="stat-label">Next nightly update</div>
+          <div class="stat-value" id="nextRun">—</div>
+          <div class="stat-sub" id="nextRunSub">&nbsp;</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Last full update</div>
+          <div class="stat-value" id="lastRun">—</div>
+          <div class="stat-sub" id="lastRunSub">&nbsp;</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Updates available</div>
+          <div class="stat-value" id="updateCount">—</div>
+          <div class="stat-sub" id="updateCountSub">&nbsp;</div>
+        </div>
+        <div class="overview-action">
+          <button class="btn primary" id="runAll">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
+            Update all now
+          </button>
+        </div>
+      </div>
+
+      <div class="card jobbar" id="jobbar" hidden>
+        <div class="spinner"></div>
+        <div class="jobbar-body">
+          <div class="jobbar-line"><strong id="jobbarTitle"></strong><span class="muted" id="jobbarSub"></span></div>
+          <div class="progress" id="jobbarProgress"><span></span></div>
+        </div>
+        <a class="btn sm ghost" href="#activity">View log</a>
+        <button class="btn sm" id="jobbarCancel">Cancel</button>
+      </div>
+
+      <div class="toolbar">
+        <label class="search">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+          <input type="search" id="search" placeholder="Search apps" autocomplete="off" aria-label="Search apps">
+        </label>
+        <div class="seg" id="filters" role="group" aria-label="Filter apps">
+          <button data-filter="all" aria-pressed="true">All<span class="count" data-count="all"></span></button>
+          <button data-filter="updates" aria-pressed="false">Updates<span class="count" data-count="updates"></span></button>
+          <button data-filter="running" aria-pressed="false">Running<span class="count" data-count="running"></span></button>
+          <button data-filter="stopped" aria-pressed="false">Stopped<span class="count" data-count="stopped"></span></button>
+        </div>
+        <span class="spacer"></span>
+        <span class="faint" id="fetchedAt"></span>
+        <button class="btn icon" data-action="refresh" title="Refresh app list" aria-label="Refresh app list">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
+        </button>
+      </div>
+
+      <div class="card list" id="appList">
+        <div class="list-head"><span>App</span><span>Status</span><span>Updates</span><span class="center" title="Included in the nightly update">Nightly</span><span></span></div>
+        <div id="appRows"></div>
+      </div>
+    </section>
+
+    <!-- ================= Activity ================= -->
+    <section class="view" id="view-activity" hidden>
+      <div class="section-head">
+        <div>
+          <h2>Activity</h2>
+          <p class="muted">Every update run, with the exact commands sent to TrueNAS.</p>
+        </div>
+        <span class="spacer"></span>
+        <button class="btn sm ghost" id="clearHistory">Clear history</button>
+      </div>
+
+      <div class="card current-card" id="currentCard" hidden>
+        <div class="current-head">
+          <div class="spinner"></div>
+          <div class="grow">
+            <div class="job-title" id="currentTitle"></div>
+            <div class="job-sub" id="currentSub"></div>
+          </div>
+          <button class="btn sm" id="currentCancel">Cancel</button>
+        </div>
+        <div class="progress" id="currentProgress"><span></span></div>
+        <div class="console" id="currentConsole"></div>
+      </div>
+
+      <div class="card list" id="historyList"></div>
+    </section>
+
+    <!-- ================= Settings ================= -->
+    <section class="view" id="view-settings" hidden>
+      <form class="settings" id="settingsForm" autocomplete="off" novalidate>
+        <div class="card settings-section">
+          <header>
+            <h2>TrueNAS connection</h2>
+            <p>Signs in over SSH, then runs <code>midclt</code> through <code>sudo</code> with the same password.</p>
+          </header>
+          <div class="field">
+            <div><div class="field-label">Host</div><div class="field-help">IP address or hostname of the NAS.</div></div>
+            <div class="field-control stack-col"><input type="text" name="host" placeholder="192.168.1.10" spellcheck="false"></div>
+          </div>
+          <div class="field">
+            <div><div class="field-label">SSH port</div></div>
+            <div class="field-control"><input type="number" name="port" min="1" max="65535" style="max-width:120px"></div>
+          </div>
+          <div class="field">
+            <div><div class="field-label">Username</div><div class="field-help">Usually <code>admin</code> or <code>truenas_admin</code>.</div></div>
+            <div class="field-control"><input type="text" name="username" spellcheck="false" autocapitalize="off"></div>
+          </div>
+          <div class="field">
+            <div><div class="field-label">Password</div><div class="field-help" id="passwordHelp">Used for SSH login and for sudo.</div></div>
+            <div class="field-control">
+              <div class="pw-wrap">
+                <input type="password" name="password" autocomplete="new-password" spellcheck="false">
+                <button type="button" class="pw-toggle" aria-label="Show password" title="Show password">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="inline-result" id="testResult" hidden></div>
+          <div class="section-actions">
+            <button type="button" class="btn sm" id="testConnection">Test connection</button>
+            <span class="faint" id="lockedNote"></span>
+          </div>
+        </div>
+
+        <div class="card settings-section">
+          <header>
+            <h2>Nightly schedule</h2>
+            <p>Updates every app that has “Nightly” turned on.</p>
+          </header>
+          <div class="field">
+            <div><div class="field-label">Automatic updates</div></div>
+            <div class="field-control"><label class="switch"><input type="checkbox" name="schedule_enabled"><span></span></label></div>
+          </div>
+          <div class="field">
+            <div><div class="field-label">Time</div><div class="field-help" id="tzHelp"></div></div>
+            <div class="field-control"><input type="time" name="schedule_time" style="max-width:140px"></div>
+          </div>
+          <div class="field">
+            <div><div class="field-label">Days</div></div>
+            <div class="field-control"><div class="days" id="days"></div></div>
+          </div>
+          <div class="field">
+            <div><div class="field-label">Timezone</div><div class="field-help">Leave empty to use the container’s <code>TZ</code>.</div></div>
+            <div class="field-control"><input type="text" name="timezone" list="tzlist" placeholder="UTC" spellcheck="false"><datalist id="tzlist"></datalist></div>
+          </div>
+        </div>
+
+        <div class="card settings-section">
+          <header>
+            <h2>Update behaviour</h2>
+            <p>What a full update does for each app.</p>
+          </header>
+          <div class="field">
+            <div><div class="field-label">Install new app versions</div><div class="field-help">Run <code>app.upgrade</code> when the catalog has a newer version.</div></div>
+            <div class="field-control"><label class="switch"><input type="checkbox" name="catalog_upgrades"><span></span></label></div>
+          </div>
+          <div class="field">
+            <div><div class="field-label">Redeploy</div><div class="field-help">After pulling images, restart the app only if an image actually changed, or every time.</div></div>
+            <div class="field-control">
+              <div class="seg" id="redeployMode" role="radiogroup">
+                <button type="button" data-value="smart" aria-pressed="false">When changed</button>
+                <button type="button" data-value="always" aria-pressed="false">Always</button>
+              </div>
+            </div>
+          </div>
+          <div class="field">
+            <div><div class="field-label">Refresh catalog first</div><div class="field-help">Sync the app catalog so new versions are seen.</div></div>
+            <div class="field-control"><label class="switch"><input type="checkbox" name="refresh_catalog"><span></span></label></div>
+          </div>
+          <div class="field">
+            <div><div class="field-label">Include stopped apps</div><div class="field-help">Pull new images for stopped apps without starting them.</div></div>
+            <div class="field-control"><label class="switch"><input type="checkbox" name="include_stopped"><span></span></label></div>
+          </div>
+          <div class="field">
+            <div><div class="field-label">Remove old images</div><div class="field-help">Delete dangling images after updating to free space.</div></div>
+            <div class="field-control"><label class="switch"><input type="checkbox" name="prune_images"><span></span></label></div>
+          </div>
+          <div class="field">
+            <div><div class="field-label">Command timeout</div><div class="field-help">Minutes to wait for a single pull or upgrade.</div></div>
+            <div class="field-control"><input type="number" name="command_timeout" min="1" max="240" style="max-width:120px"></div>
+          </div>
+        </div>
+
+        <div class="card settings-section">
+          <header>
+            <h2>Notifications</h2>
+            <p>Discord, Slack, ntfy and Gotify URLs are detected automatically; anything else gets a JSON POST.</p>
+          </header>
+          <div class="field">
+            <div><div class="field-label">Webhook URL</div></div>
+            <div class="field-control"><input type="url" name="notify_url" placeholder="https://ntfy.sh/my-nas" spellcheck="false"></div>
+          </div>
+          <div class="field">
+            <div><div class="field-label">Notify when</div></div>
+            <div class="field-control">
+              <select name="notify_on" style="max-width:220px">
+                <option value="failures">Something fails</option>
+                <option value="changes">Something changes or fails</option>
+                <option value="always">Every run</option>
+                <option value="never">Never</option>
+              </select>
+            </div>
+          </div>
+          <div class="inline-result" id="notifyResult" hidden></div>
+          <div class="section-actions"><button type="button" class="btn sm" id="testNotify">Send test</button></div>
+        </div>
+
+        <div class="card settings-section">
+          <header>
+            <h2>Security</h2>
+          </header>
+          <div class="field">
+            <div><div class="field-label">Dashboard password</div><div class="field-help" id="webPwHelp">Require a password to open this page.</div></div>
+            <div class="field-control" id="webPwControl">
+              <input type="password" id="webPassword" placeholder="New password" autocomplete="new-password">
+              <button type="button" class="btn sm" id="webPwSave">Set</button>
+              <button type="button" class="btn sm ghost danger" id="webPwRemove" hidden>Remove</button>
+            </div>
+          </div>
+          <div class="field">
+            <div><div class="field-label">SSH host key</div><div class="field-help">Saved on first connect and checked every time after. Forget it if the NAS was reinstalled.</div></div>
+            <div class="field-control"><button type="button" class="btn sm" id="forgetKey">Forget host key</button></div>
+          </div>
+          <div class="field" id="logoutField" hidden>
+            <div><div class="field-label">Session</div></div>
+            <div class="field-control"><button type="button" class="btn sm" id="logout">Sign out</button></div>
+          </div>
+        </div>
+
+        <p class="faint" style="text-align:center;margin:4px 0 0;font-size:12.5px" id="versionNote"></p>
+      </form>
+
+      <div class="savebar" id="savebar" role="status">
+        <span>Unsaved changes</span>
+        <button type="button" class="btn sm ghost" id="discard">Discard</button>
+        <button type="button" class="btn sm primary" id="save">Save</button>
+      </div>
+    </section>
+  </main>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <script src="/static/app.js?v=1"></script>
+</body>
+</html>

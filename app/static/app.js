@@ -310,7 +310,8 @@ function renderSkeleton() {
 
 function appMatches(app) {
   const q = S.query.trim().toLowerCase();
-  if (q && !app.name.toLowerCase().includes(q) && !(app.title || "").toLowerCase().includes(q)) return false;
+  const haystack = [app.name, app.title, ...(app.images || [])].join(" ").toLowerCase();
+  if (q && !haystack.includes(q)) return false;
   if (S.filter === "updates") return app.upgrade_available || app.image_updates_available;
   if (S.filter === "running") return app.state === "RUNNING";
   if (S.filter === "stopped") return app.state !== "RUNNING";
@@ -374,20 +375,34 @@ function renderAppRows() {
     rows.innerHTML = `<div class="empty"><div class="empty-title">No matching apps</div>Try a different search or filter.</div>`;
     return;
   }
-  rows.innerHTML = visible.map(appRow).join("");
+  // Show the app's own name when its catalog title isn't unique (e.g. two Jellyfins).
+  const titles = {};
+  for (const a of apps) titles[a.title] = (titles[a.title] || 0) + 1;
+  rows.innerHTML = visible.map((a) => appRow(a, titles[a.title] > 1 ? a.name : a.title || a.name)).join("");
 }
 
-function appRow(app) {
-  const initial = esc((app.title || app.name).charAt(0).toUpperCase());
-  const icon = app.icon
+const shortImage = (image) =>
+  String(image).replace(/^(?:index\.)?docker\.io\//, "").replace(/^library\//, "");
+
+function appRow(app, label) {
+  const initial = esc(label.charAt(0).toUpperCase());
+  const icon = app.icon && !app.generic
     ? `<img class="app-icon" src="${esc(app.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.outerHTML='<div class=&quot;app-icon&quot;>${initial}</div>'">`
     : `<div class="app-icon">${initial}</div>`;
 
   const meta = [];
-  if (app.app_version) meta.push(app.app_version);
-  if (app.version) meta.push(`app ${app.version}`);
-  if (app.custom_app) meta.push("custom");
+  if (label.toLowerCase() !== app.name.toLowerCase()) meta.push(app.name);
+  const images = app.images || [];
+  if (app.generic) {
+    // Custom apps: the image is the useful detail, not the placeholder versions.
+    if (images.length) meta.push(shortImage(images[0]) + (images.length > 1 ? ` +${images.length - 1}` : ""));
+    meta.push("custom");
+  } else {
+    if (app.app_version) meta.push(app.app_version);
+    if (app.version) meta.push(`app ${app.version}`);
+  }
   if (app.is_self) meta.push("this updater");
+  const imageTitle = images.length ? `${app.name}\n${images.map(shortImage).join("\n")}` : app.name;
 
   const state = app.state.toLowerCase();
   const stateLabel = state.charAt(0).toUpperCase() + state.slice(1);
@@ -408,7 +423,7 @@ function appRow(app) {
   }
 
   return `<div class="app-row${app.auto ? "" : " excluded"}">
-    <div class="app-id">${icon}<div class="app-text"><div class="app-name" title="${esc(app.name)}">${esc(app.title || app.name)}</div><div class="app-meta">${esc(meta.join(" · ") || app.name)}</div></div></div>
+    <div class="app-id">${icon}<div class="app-text"><div class="app-name" title="${esc(imageTitle)}">${esc(label)}</div><div class="app-meta" title="${esc(imageTitle)}">${esc(meta.join(" · ") || app.name)}</div></div></div>
     <div class="app-state"><span class="state ${esc(state)}">${esc(stateLabel)}</span></div>
     <div class="app-update">${update}</div>
     <div class="app-auto"><label class="switch" title="${app.auto ? "Included in nightly updates" : "Skipped by nightly updates"}"><input type="checkbox" data-auto="${esc(app.name)}" ${app.auto ? "checked" : ""} aria-label="Nightly updates for ${esc(app.name)}"><span></span></label></div>

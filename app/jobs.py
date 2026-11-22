@@ -150,14 +150,25 @@ def is_self(app: dict) -> bool:
                for cid in app.get("container_ids", []))
 
 
+GENERIC_TITLES = {"custom app", "ix app", "ix-app", "ix_app"}
+
+
 def normalize_app(raw: dict) -> dict:
     meta = raw.get("metadata") or {}
     workloads = raw.get("active_workloads") or {}
     containers = workloads.get("container_details") or []
     images = workloads.get("images") or sorted({c.get("image") for c in containers if c.get("image")})
+    name = raw.get("name") or raw.get("id")
+    title = meta.get("title") or ""
+    custom = bool(raw.get("custom_app"))
+    # Custom apps (YAML or the "Custom App" wizard) all carry a placeholder
+    # title, so the app's own name is the only thing that tells them apart.
+    generic = custom or not title or title.strip().lower() in GENERIC_TITLES
+    if generic:
+        title = name
     return {
-        "name": raw.get("name") or raw.get("id"),
-        "title": meta.get("title") or raw.get("name"),
+        "name": name,
+        "title": title,
         "icon": meta.get("icon") or "",
         "state": (raw.get("state") or "UNKNOWN").upper(),
         "version": raw.get("version") or "",
@@ -166,7 +177,8 @@ def normalize_app(raw: dict) -> dict:
         "app_version": meta.get("app_version") or "",
         "upgrade_available": bool(raw.get("upgrade_available")),
         "image_updates_available": bool(raw.get("image_updates_available")),
-        "custom_app": bool(raw.get("custom_app")),
+        "custom_app": custom,
+        "generic": generic,
         "train": meta.get("train") or "",
         "containers": len(containers) or workloads.get("containers") or 0,
         "images": images,

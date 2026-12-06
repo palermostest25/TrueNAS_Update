@@ -12,14 +12,17 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import available_timezones
 
-from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from paramiko import SSHException
 
 from . import notify
 from .config import Config, ValidationError, validate
 from .jobs import JobManager
+from .lifecycle import recent_entries
 from .scheduler import Scheduler
+from .truenas import TrueNASError
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("paramiko").setLevel(logging.WARNING)
@@ -206,6 +209,21 @@ def cancel_job(job_id: str):
     if not jobs.cancel(job_id):
         raise HTTPException(404, "Job is not running")
     return {"ok": True}
+
+
+@app.get("/api/lifecycle")
+def lifecycle(after: int | None = Query(None, ge=0), before: int | None = Query(None, ge=0)):
+    _require_configured()
+    if (after is None) != (before is None) or (after is not None and before is not None and after > before):
+        raise HTTPException(400, "Choose a valid start and end time")
+    try:
+        with jobs.client() as nas:
+            return recent_entries(nas, after, before)
+    except TrueNASError as exc:
+        raise HTTPException(502, " ".join(filter(None, [str(exc), exc.hint]))) from exc
+    except (OSError, EOFError, SSHException) as exc:
+        logging.getLogger(__name__).warning("Could not read the NAS lifecycle log: %s", exc)
+        raise HTTPException(502, "The SSH connection ended while reading the lifecycle log") from exc
 
 
 # -- settings ---------------------------------------------------------------

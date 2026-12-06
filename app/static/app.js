@@ -125,12 +125,18 @@ const S = {
 
 /* ----------------------------------------------------------------- router */
 function route() {
-  const view = (location.hash || "#apps").slice(1);
-  const name = ["apps", "activity", "settings"].includes(view) ? view : "apps";
+  const [view, query] = (location.hash || "#apps").slice(1).split("?", 2);
+  const name = ["apps", "activity", "lifecycle", "settings"].includes(view) ? view : "apps";
   for (const tab of $$(".tab")) tab.setAttribute("aria-current", tab.dataset.view === name ? "page" : "false");
   for (const section of $$(".view")) section.hidden = section.id !== `view-${name}`;
   if (name === "settings" && !S.settings) loadSettings();
   if (name === "activity") { loadHistory(); syncConsole(); }
+  if (name === "lifecycle") {
+    lifecycleQuery = new URLSearchParams(query);
+    $("#lifecycleApp").value = lifecycleQuery.get("app") || "";
+    $("#lifecycleLevel").value = "";
+    loadLifecycle();
+  }
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
@@ -605,14 +611,17 @@ function renderDetail(detail) {
   const results = Object.entries(detail.results || {}).sort(([a], [b]) => a.localeCompare(b));
   const order = { failed: 0, upgraded: 1, updated: 2, unchanged: 3, skipped: 4 };
   results.sort(([, a], [, b]) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
-  const table = results.length && detail.kind === "all"
+  const table = results.length && (detail.kind === "all" || detail.status === "failed")
     ? `<table class="results">${results.map(([name, r]) => {
         const [kind, label] = RESULT_BADGE[r.status] || ["", r.status];
-        return `<tr><td>${esc(name)}</td><td><span class="badge ${kind}">${esc(label)}</span></td><td>${esc(r.detail || "")}</td></tr>`;
+        const link = r.status === "failed" ? lifecycleLink(detail, name) : "";
+        return `<tr><td>${esc(name)}</td><td><span class="badge ${kind}">${esc(label)}</span></td><td>${esc(r.detail || "")}${link}</td></tr>`;
       }).join("")}</table>`
     : "";
   const log = detail.log.length ? detail.log.map(logLine).join("") : '<div class="console-empty">No output</div>';
-  return `${table}<div class="console">${log}</div>`;
+  const link = detail.status === "failed" && !results.some(([, result]) => result.status === "failed")
+    ? lifecycleLink(detail, detail.app) : "";
+  return `${table}${link}<div class="console">${log}</div>`;
 }
 
 $("#historyList").addEventListener("click", async (e) => {
@@ -639,6 +648,83 @@ $("#clearHistory").addEventListener("click", async () => {
   S.open.clear();
   loadHistory();
 });
+
+/* -------------------------------------------------------------- lifecycle */
+function lifecycleLink(job, app) {
+  const params = new URLSearchParams();
+  if (app) params.set("app", app);
+  if (job.started && job.finished) {
+    params.set("after", Math.floor(job.started));
+    params.set("before", Math.ceil(job.finished));
+  }
+  return `<a class="lifecycle-link" href="#lifecycle?${esc(params.toString())}">View lifecycle log</a>`;
+}
+
+let lifecycleQuery = new URLSearchParams();
+let lifecycleData = null;
+let lifecycleRequest = 0;
+
+async function loadLifecycle() {
+  const request = ++lifecycleRequest;
+  const status = $("#lifecycleStatus");
+  const entries = $("#lifecycleEntries");
+  const params = new URLSearchParams();
+  for (const key of ["after", "before"]) {
+    if (lifecycleQuery.has(key)) params.set(key, lifecycleQuery.get(key));
+  }
+  const clearWindow = $("#clearLifecycleWindow");
+  clearWindow.hidden = !params.size;
+  const app = $("#lifecycleApp").value.trim();
+  clearWindow.href = app ? `#lifecycle?${new URLSearchParams({ app })}` : "#lifecycle";
+  lifecycleData = null;
+  $("#refreshLifecycle").disabled = true;
+  status.textContent = "Reading lifecycle log from TrueNAS…";
+  entries.replaceChildren();
+  try {
+    const data = await api(`/api/lifecycle?${params}`);
+    if (request !== lifecycleRequest) return;
+    lifecycleData = data;
+    renderLifecycle();
+  } catch (err) {
+    if (request === lifecycleRequest) status.textContent = err.message;
+  } finally {
+    if (request === lifecycleRequest) $("#refreshLifecycle").disabled = false;
+  }
+}
+
+function renderLifecycle() {
+  if (!lifecycleData) return;
+  const app = $("#lifecycleApp").value.trim().toLowerCase();
+  const levels = { errors: ["ERROR", "CRITICAL"], warnings: ["WARNING", "WARN"] };
+  const level = $("#lifecycleLevel").value;
+  const entries = lifecycleData.entries.filter((entry) =>
+    (!app || entry.app?.toLowerCase() === app) && (!level || levels[level].includes(entry.level)));
+  const range = lifecycleData.timezone ? `Selected run · ${lifecycleData.timezone}` : "NAS local time";
+  const limit = lifecycleData.truncated ? " · Showing the last 256 KiB of the current log" : "";
+  const count = entries.length ? plural(entries.length, "entry", "entries") : "No matching entries in the current log";
+  $("#lifecycleStatus").textContent = `${count} · ${range}${limit}`;
+  $("#lifecycleEntries").innerHTML = entries.map((entry) => {
+    const kind = levels.errors.includes(entry.level) ? "danger" : levels.warnings.includes(entry.level) ? "warn" : "";
+    const raw = entry.raw.replace(/\\r\\n|\\n/g, "\n");
+    return `<details class="lifecycle-entry">
+      <summary>
+        <span class="lifecycle-time">${esc(entry.time || "—")}</span>
+        <span><span class="badge ${kind}">${esc(entry.level || "Raw")}</span></span>
+        <span class="lifecycle-app">${esc(entry.app || "—")}${entry.action ? ` <code>${esc(entry.action)}</code>` : ""}</span>
+        <span class="lifecycle-issue">${esc(entry.summary)}</span>
+      </summary>
+      <pre class="console lifecycle-raw">${esc(raw)}</pre>
+    </details>`;
+  }).join("");
+}
+
+$("#refreshLifecycle").addEventListener("click", loadLifecycle);
+$("#lifecycleApp").addEventListener("input", () => {
+  const app = $("#lifecycleApp").value.trim();
+  $("#clearLifecycleWindow").href = app ? `#lifecycle?${new URLSearchParams({ app })}` : "#lifecycle";
+  renderLifecycle();
+});
+$("#lifecycleLevel").addEventListener("change", renderLifecycle);
 
 /* --------------------------------------------------------------- settings */
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];

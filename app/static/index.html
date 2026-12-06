@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>App Updater</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/app.css?v=1">
+  <link rel="stylesheet" href="/static/app.css?v=2">
 </head>
 <body>
   <header class="topbar">
@@ -16,6 +16,7 @@
     <nav class="tabs" aria-label="Sections">
       <a class="tab" href="#apps" data-view="apps">Apps</a>
       <a class="tab" href="#activity" data-view="activity">Activity <span class="pulse" id="activityPulse" hidden></span></a>
+      <a class="tab" href="#lifecycle" data-view="lifecycle">Lifecycle</a>
       <a class="tab" href="#settings" data-view="settings">Settings</a>
     </nav>
     <span class="spacer"></span>
@@ -126,6 +127,30 @@
       </div>
 
       <div class="card list" id="historyList"></div>
+    </section>
+
+    <section class="view" id="view-lifecycle" hidden>
+      <div class="section-head">
+        <div>
+          <h2>Lifecycle log</h2>
+          <p class="muted"><code>/var/log/app_lifecycle.log</code> on TrueNAS</p>
+        </div>
+        <span class="spacer"></span>
+        <button type="button" class="btn sm" id="refreshLifecycle">Refresh</button>
+      </div>
+      <div class="lifecycle-filters">
+        <label>App <input type="search" id="lifecycleApp" placeholder="All apps" spellcheck="false"></label>
+        <label>Severity
+          <select id="lifecycleLevel">
+            <option value="">All levels</option>
+            <option value="errors">Errors</option>
+            <option value="warnings">Warnings</option>
+          </select>
+        </label>
+        <a href="#lifecycle" id="clearLifecycleWindow" hidden>Show all recent entries</a>
+      </div>
+      <p class="muted lifecycle-status" id="lifecycleStatus" role="status"></p>
+      <div class="card list" id="lifecycleEntries" aria-label="Lifecycle entries"></div>
     </section>
 
     <!-- ================= Settings ================= -->
@@ -283,6 +308,6 @@
   </main>
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
-  <script src="/static/app.js?v=1"></script>
+  <script src="/static/app.js?v=2"></script>
 </body>
 </html>

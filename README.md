@@ -14,6 +14,7 @@ sudo midclt call -j app.pull_images reelflow '{"redeploy": true}'
 - **Nightly updates** of every app at a time and on days you choose, with a per-app on/off switch.
 - **Smart redeploys:** after pulling, an app is only restarted if one of its images actually changed.
 - **Live log** of every run, including the exact commands sent. History survives restarts.
+- **Lifecycle log** with the Docker error, app, action and expandable output from TrueNAS.
 - **Notifications** to Discord, Slack, ntfy, Gotify or any JSON webhook.
 - **Optional dashboard password**, dark mode, works on a phone.
 
@@ -58,6 +59,18 @@ without credentials. Or build it yourself:
 ```bash
 docker build -t truenas-app-updater .
 ```
+
+## Find out why an update failed
+
+Open the failed run under **Activity** and select **View lifecycle log** next to
+the failed app. The link filters the TrueNAS lifecycle log to that app and run
+window. Expand an entry to see the full Compose output.
+
+Open **Lifecycle** directly to see recent entries from
+`/var/log/app_lifecycle.log`, including failures triggered outside the updater.
+Use **Show all recent entries** to remove the run window, or clear the app
+filter to see other apps. The view reads up to 256 KiB of the current log
+over SSH and sudo. Older entries may have rotated out of the file.
 
 ## What a full update does
 

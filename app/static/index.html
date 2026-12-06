@@ -296,7 +296,16 @@
           </div>
         </div>
 
-        <p class="faint" style="text-align:center;margin:4px 0 0;font-size:12.5px" id="versionNote"></p>
+        <div class="card settings-section">
+          <header>
+            <h2>App Updater</h2>
+            <p>Check for a newer image. The dashboard briefly goes offline during a redeploy.</p>
+          </header>
+          <div class="field">
+            <div><div class="field-label">Running build</div><div class="field-help" id="versionNote"></div></div>
+            <div class="field-control"><button type="button" class="btn sm" id="updateSelf">Update updater</button></div>
+          </div>
+        </div>
       </form>
 
       <div class="savebar" id="savebar" role="status">
@@ -308,6 +317,6 @@
   </main>
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
-  <script src="/static/app.js?v=2"></script>
+  <script src="/static/app.js?v=3"></script>
 </body>
 </html>

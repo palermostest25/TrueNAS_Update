@@ -159,7 +159,20 @@ async function poll() {
     renderJobbar();
     renderAppRows();
     renderCurrent();
-    if (!$("#view-activity").hidden && (state.last?.id !== prev?.last?.id || state.queue.length !== prev?.queue?.length)) loadHistory();
+    renderSelfUpdate();
+    const lastChanged = state.last?.id !== prev?.last?.id || state.last?.status !== prev?.last?.status;
+    if (lastChanged && state.last?.id && state.last.id === prev?.last?.id && S.open.has(state.last.id)) {
+      const id = state.last.id;
+      api(`/api/jobs/${id}`).then((detail) => {
+        S.details[id] = detail;
+        S.historyKey = "";
+        renderHistory();
+      }).catch(() => {});
+    }
+    if (!$("#view-activity").hidden && (lastChanged || state.queue.length !== prev?.queue?.length)) loadHistory();
+    if (prev?.version && state.version !== prev.version) {
+      toast("Updated to the new build", { kind: "ok", sub: "Reload to use the updated dashboard." });
+    }
     syncConsole();
   } catch (err) {
     setConn("error", "Updater unreachable", err.message);
@@ -173,7 +186,9 @@ async function jobFinished(id) {
     const job = await api(`/api/jobs/${id}`);
     const counts = job.counts || {};
     const changed = (counts.updated || 0) + (counts.upgraded || 0);
-    if (job.status === "success") {
+    if (job.kind === "self" && job.status === "success") {
+      toast("Updater image checked", { kind: "ok", sub: job.results[job.app]?.detail });
+    } else if (job.status === "success") {
       toast(`${job.title} finished`, { kind: "ok", sub: job.kind === "all" ? (changed ? `${plural(changed, "app")} updated` : "Everything was up to date") : "" });
     } else if (job.status === "cancelled") {
       toast(`${job.title} cancelled`);
@@ -611,7 +626,7 @@ function renderDetail(detail) {
   const results = Object.entries(detail.results || {}).sort(([a], [b]) => a.localeCompare(b));
   const order = { failed: 0, upgraded: 1, updated: 2, unchanged: 3, skipped: 4 };
   results.sort(([, a], [, b]) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
-  const table = results.length && (detail.kind === "all" || detail.status === "failed")
+  const table = results.length && (["all", "self"].includes(detail.kind) || detail.status === "failed")
     ? `<table class="results">${results.map(([name, r]) => {
         const [kind, label] = RESULT_BADGE[r.status] || ["", r.status];
         const link = r.status === "failed" ? lifecycleLink(detail, name) : "";
@@ -781,8 +796,7 @@ function fillForm(s) {
     ? "Set by the WEB_PASSWORD environment variable."
     : s.web_password_set ? "This page is password protected." : "Require a password to open this page.";
   $("#logoutField").hidden = !s.web_password_set;
-  const v = S.state?.version || "";
-  $("#versionNote").textContent = v ? `App Updater ${/^[0-9a-f]{40}$/.test(v) ? v.slice(0, 7) : v}` : "";
+  renderSelfUpdate();
   original = JSON.stringify(formValues());
   updateDirty();
 }
@@ -800,6 +814,33 @@ function updateDirty() {
   const dirty = original && JSON.stringify(formValues()) !== original;
   $("#savebar").classList.toggle("show", !!dirty);
 }
+
+let submittingSelfUpdate = false;
+
+function renderSelfUpdate() {
+  const state = S.state;
+  const version = state?.version || "";
+  $("#versionNote").textContent = /^[0-9a-f]{40}$/.test(version) ? version.slice(0, 7) : version;
+  const button = $("#updateSelf");
+  const busy = state?.current || state?.queue.length;
+  button.disabled = submittingSelfUpdate || !state?.configured || !!busy;
+  button.title = busy ? "Wait for the current update runs to finish." : "";
+}
+
+$("#updateSelf").addEventListener("click", async () => {
+  submittingSelfUpdate = true;
+  renderSelfUpdate();
+  try {
+    await api("/api/self-update", { method: "POST" });
+    location.hash = "#activity";
+    toast("Checking the updater image", { sub: "Follow the update in Activity." });
+  } catch (err) {
+    toast("Couldn’t start the updater update", { kind: "error", sub: err.message });
+  } finally {
+    submittingSelfUpdate = false;
+    await poll();
+  }
+});
 
 $("#settingsForm").addEventListener("input", updateDirty);
 $("#settingsForm").addEventListener("change", updateDirty);

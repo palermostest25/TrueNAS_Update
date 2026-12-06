@@ -91,6 +91,12 @@ The **Update** button on an app always does the full force-update: pull and rede
 If the updater is itself installed as a TrueNAS app, it recognises its own container, updates
 everything else first, saves the run, and then hands its own redeploy to TrueNAS.
 
+**Settings → App Updater → Update updater** checks for a new dashboard image.
+It pulls the app's configured image tag and redeploys only when the image changed.
+Let any active update runs finish first. Follow the check in **Activity**.
+Use a tracking tag such as `latest` to receive future builds. If detection fails
+on TrueNAS, set `UPDATER_APP_NAME` to the exact name of the updater app.
+
 ## Configuration
 
 | Variable | Default | |

@@ -19,7 +19,7 @@ from paramiko import SSHException
 
 from . import notify
 from .config import Config, ValidationError, validate
-from .jobs import JobManager
+from .jobs import JobManager, UpdateBusy
 from .lifecycle import recent_entries
 from .scheduler import Scheduler
 from .truenas import TrueNASError
@@ -181,6 +181,17 @@ def set_auto(name: str, body: dict = Body(...)):
 def run_all():
     _require_configured()
     return jobs.submit("all").summary()
+
+
+@app.post("/api/self-update", status_code=202)
+def self_update():
+    _require_configured()
+    return jobs.submit("self").summary()
+
+
+@app.exception_handler(UpdateBusy)
+async def update_busy(_request: Request, exc: UpdateBusy):
+    return JSONResponse({"detail": str(exc)}, status_code=409)
 
 
 # -- jobs -------------------------------------------------------------------

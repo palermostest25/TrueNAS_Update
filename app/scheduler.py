@@ -8,7 +8,7 @@ import threading
 from datetime import datetime, timedelta
 
 from .config import Config
-from .jobs import JobManager
+from .jobs import JobManager, UpdateBusy
 
 log = logging.getLogger("updater.scheduler")
 
@@ -71,8 +71,10 @@ class Scheduler:
             try:
                 slot = self._due_slot()
                 if slot:
+                    self.jobs.submit("all", trigger="schedule")
                     self._mark_fired(slot)
                     log.info("Starting scheduled update for %s", slot.isoformat())
-                    self.jobs.submit("all", trigger="schedule")
+            except UpdateBusy:
+                continue
             except Exception:  # noqa: BLE001
                 log.exception("Scheduler tick failed")

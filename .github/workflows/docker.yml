@@ -20,6 +20,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Test updater
+        run: |
+          python3 -m venv "$RUNNER_TEMP/updater-tests"
+          "$RUNNER_TEMP/updater-tests/bin/python" -m pip install -r requirements.txt
+          "$RUNNER_TEMP/updater-tests/bin/python" -m compileall -q app
+          "$RUNNER_TEMP/updater-tests/bin/python" -m unittest discover -s tests
+
       - uses: docker/setup-qemu-action@v3
 
       - uses: docker/setup-buildx-action@v3

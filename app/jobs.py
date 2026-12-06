@@ -28,6 +28,11 @@ PROGRESS_RE = re.compile(r"(?:Total Progress:\s*)?\[[#_=\-> .]*\]\s*(\d{1,3}(?:\
 
 # App states as reported by app.query
 BUSY_STATES = {"DEPLOYING", "STOPPING"}
+RESTART_GRACE = 60
+
+
+class UpdateBusy(Exception):
+    """A dashboard update needs exclusive access to the update queue."""
 
 
 def now() -> float:
@@ -36,7 +41,7 @@ def now() -> float:
 
 @dataclass
 class Job:
-    kind: str  # "all" | "pull" | "upgrade"
+    kind: str  # "all" | "pull" | "upgrade" | "self"
     title: str
     trigger: str  # "manual" | "schedule"
     app: str | None = None
@@ -194,6 +199,7 @@ class JobManager:
         self._wake = threading.Condition(self._lock)
         self.queue: deque[Job] = deque()
         self.current: Job | None = None
+        self._restart_until = 0.0
         self.history: list[Job] = self._load_history()
         self._apps: dict[str, Any] = {"apps": [], "fetched": None, "error": None, "hint": None, "system": None}
         self._apps_lock = threading.Lock()
@@ -289,11 +295,20 @@ class JobManager:
     # -- queue -------------------------------------------------------------
     def submit(self, kind: str, trigger: str = "manual", app: str | None = None) -> Job:
         with self._lock:
-            for job in ([self.current] if self.current else []) + list(self.queue):
-                if job.kind == kind and job.app == app:
+            pending = ([self.current] if self.current else []) + list(self.queue)
+            if time.monotonic() < self._restart_until:
+                raise UpdateBusy("TrueNAS is restarting the updater. Try again in a moment.")
+            for job in pending:
+                if job.kind == kind and (kind == "self" or job.app == app):
                     return job  # already queued or running
+            if kind == "self" and pending:
+                raise UpdateBusy("Wait for the other update runs to finish before updating the updater.")
+            if any(job.kind == "self" for job in pending):
+                raise UpdateBusy("An updater update is in progress. Try again when it finishes.")
             if kind == "all":
                 title = "Nightly update" if trigger == "schedule" else "Update all apps"
+            elif kind == "self":
+                title = "Update the updater"
             elif kind == "upgrade":
                 title = f"Upgrade {app}"
             else:
@@ -356,16 +371,46 @@ class JobManager:
                 job.progress = None
                 with self._lock:
                     self.current = None
+                    if job.kind == "self" and runner.after:
+                        self._restart_until = float("inf")
                     self.history.insert(0, job)
                     del self.history[MAX_HISTORY:]
-                try:
-                    self._save_history()
-                except OSError:
-                    log.exception("Could not save history")
-                self.invalidate_apps()
-                self._notify(job)
-                if runner.after:
-                    runner.after()
+                self._complete(job, runner.after)
+
+    def _complete(self, job: Job, after: Callable[[], None] | None) -> None:
+        self.invalidate_apps()
+        if job.kind == "self" and after:
+            # Save the outcome before issuing the command that can stop this worker.
+            try:
+                self._save_history()
+                after()
+            except Exception as exc:  # noqa: BLE001
+                log.exception("Could not hand off updater redeploy")
+                with self._lock:
+                    job.status = "failed"
+                    job.error = str(exc)
+                    job.results[job.app] = {"status": "failed", "detail": str(exc)}
+                    job.write(str(exc), "error")
+                    self._restart_until = 0.0
+                self._try_save_history()
+            else:
+                with self._lock:
+                    self._restart_until = time.monotonic() + RESTART_GRACE
+            self._notify(job)
+            return
+        self._try_save_history()
+        self._notify(job)
+        if after:
+            try:
+                after()
+            except Exception:  # noqa: BLE001
+                log.exception("Could not request deferred updater redeploy")
+
+    def _try_save_history(self) -> None:
+        try:
+            self._save_history()
+        except OSError:
+            log.exception("Could not save history")
 
     # -- notifications -----------------------------------------------------
     def _notify(self, job: Job) -> None:
@@ -426,12 +471,9 @@ class Runner:
         then TrueNAS is asked to start the job, and it carries on without us.
         """
         def fire() -> None:
-            try:
-                with self.manager.client() as nas:
-                    nas.midclt(method, *params, timeout=60)
-                log.info("Started %s for this updater; restarting", method)
-            except Exception:  # noqa: BLE001
-                log.exception("Could not start %s for this updater", method)
+            with self.manager.client() as nas:
+                nas.midclt(method, *params, timeout=60)
+            log.info("Started %s for this updater; restarting", method)
         self.after = fire
 
     # -- output ------------------------------------------------------------
@@ -481,6 +523,8 @@ class Runner:
             job.write(f"Connected{' · ' + version if version else ''}", "ok")
             if job.kind == "all":
                 self._run_all()
+            elif job.kind == "self":
+                self._run_self()
             elif job.kind == "upgrade":
                 self._run_single(job.app, upgrade=True)
             else:
@@ -505,6 +549,21 @@ class Runner:
         job.write(f"Finished in {format_duration(duration)}", "ok" if job.status == "success" else "info")
 
     # -- single app --------------------------------------------------------
+    def _run_self(self) -> None:
+        apps = self.nas.midclt("app.query", timeout=120) or []
+        matches = [app for app in map(normalize_app, apps) if is_self(app)]
+        if len(matches) != 1:
+            raise TrueNASError(
+                "Could not uniquely identify this updater on TrueNAS",
+                "If this updater is a TrueNAS app, set UPDATER_APP_NAME to its exact name.",
+            )
+        app = matches[0]
+        if app["state"] in BUSY_STATES:
+            raise TrueNASError("TrueNAS is already changing this updater. Try again when it finishes.")
+        self.job.app = self.job.current = app["name"]
+        self.job.total = self.job.step = 1
+        self._update_self(app, upgrade=False, force=False)
+
     def _find_app(self, name: str) -> dict | None:
         raw = self.nas.midclt("app.query", [["name", "=", name]], timeout=120) or []
         return normalize_app(raw[0]) if raw else None
@@ -601,6 +660,8 @@ class Runner:
             return
         self._midclt("app.pull_images", name, {"redeploy": False}, job=True)
         stale = self._stale_containers(name)
+        if stale is None and job.kind == "self":
+            raise TrueNASError("Pulled the updater image, but could not compare it with the running image")
         if not force and not stale:
             job.results[name] = {"status": "unchanged", "detail": "Already up to date"}
             job.write(f"{name} is up to date", "ok")
@@ -679,7 +740,7 @@ class Runner:
         if result.exit_code != 0:
             return None
         rows = [line.split("|") for line in result.stdout.splitlines() if line.count("|") == 3]
-        if not rows:
+        if not rows or any(not current or not latest for _, _, current, latest in rows):
             return None
         return {f"{service or image}" for service, image, current, latest in rows if latest and current != latest}
 

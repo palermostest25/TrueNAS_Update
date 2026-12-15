@@ -41,7 +41,7 @@ def now() -> float:
 
 @dataclass
 class Job:
-    kind: str  # "all" | "pull" | "upgrade" | "self"
+    kind: str  # "all" | "pull" | "upgrade" | "self" | "retag"
     title: str
     trigger: str  # "manual" | "schedule"
     app: str | None = None
@@ -59,6 +59,7 @@ class Job:
     progress: dict | None = None
     error: str | None = None
     cancel: threading.Event = field(default_factory=threading.Event, repr=False)
+    args: dict = field(default_factory=dict, repr=False)  # job inputs (not saved to history)
 
     def write(self, msg: str, level: str = "info") -> None:
         self.log.append({"t": now(), "level": level, "msg": msg})
@@ -158,6 +159,71 @@ def is_self(app: dict) -> bool:
 GENERIC_TITLES = {"custom app", "ix app", "ix-app", "ix_app"}
 
 
+HTTPS_PORTS = {443, 8443, 9443}
+
+
+def extract_ports(raw: dict) -> list[dict]:
+    """Host TCP ports an app publishes, with the portal name/scheme when TrueNAS gave one."""
+    portals: dict[int, dict] = {}
+    for label, url in (raw.get("portals") or {}).items():
+        match = re.match(r"^(https?)://[^/:]+:(\d+)", str(url))
+        if match:
+            portals.setdefault(int(match.group(2)), {"label": str(label), "scheme": match.group(1), "path": str(url).split(match.group(2), 1)[1]})
+    found: dict[int, dict] = {}
+    workloads = raw.get("active_workloads") or {}
+    for entry in workloads.get("used_ports") or []:
+        if str(entry.get("protocol") or "tcp").lower() != "tcp":
+            continue
+        for hp in entry.get("host_ports") or []:
+            port = hp.get("host_port")
+            if isinstance(port, int) and 0 < port < 65536:
+                found.setdefault(port, {})
+    for port in portals:
+        found.setdefault(port, {})
+    out = []
+    for port in sorted(found, key=lambda p: (p not in portals, p)):
+        portal = portals.get(port)
+        out.append({
+            "port": port,
+            "label": portal["label"] if portal else "",
+            "scheme": portal["scheme"] if portal else ("https" if port in HTTPS_PORTS else "http"),
+            "path": portal["path"] if portal and portal["path"] not in ("", "/") else "",
+            "web": bool(portal),
+        })
+    return out
+
+
+# Tags that move: pulling them again can give a different image.
+FLOATING_TAGS = {"latest", "stable", "main", "master", "nightly", "develop", "dev", "edge", "rolling",
+                 "release", "beta", "alpha", "canary", "unstable", "testing", "current"}
+TAG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
+
+
+def parse_image(ref: str) -> dict:
+    """Split an image reference into repo/tag and say whether the tag is pinned."""
+    ref = str(ref)
+    name, digest = (ref.split("@", 1) + [""])[:2]
+    last = name.rsplit("/", 1)[-1]
+    tag = ""
+    if ":" in last:
+        tag = last.rsplit(":", 1)[1]
+        name = name[: len(name) - len(tag) - 1]
+    if digest:
+        kind, pinned = "digest", True
+    elif not tag:
+        kind, pinned = "none", False
+    elif tag.lower() in FLOATING_TAGS or tag.lower().split("-")[0] in FLOATING_TAGS:
+        kind, pinned = "floating", False
+    else:
+        kind, pinned = "version", True
+    return {"image": ref, "repo": shortname(name), "tag": tag or "latest", "digest": digest[:19],
+            "pinned": pinned, "kind": kind}
+
+
+def shortname(repo: str) -> str:
+    return re.sub(r"^(?:index\.)?docker\.io/", "", repo).removeprefix("library/")
+
+
 def normalize_app(raw: dict) -> dict:
     meta = raw.get("metadata") or {}
     workloads = raw.get("active_workloads") or {}
@@ -188,7 +254,22 @@ def normalize_app(raw: dict) -> dict:
         "containers": len(containers) or workloads.get("containers") or 0,
         "images": images,
         "container_ids": [c.get("id") or "" for c in containers],
+        "ports": extract_ports(raw),
+        "image_tags": [parse_image(i) for i in images],
     }
+
+
+def retag_compose(compose: dict, image: str, tag: str) -> str | None:
+    """Point every service running ``image`` at ``tag``. Returns the new reference, or None."""
+    new_ref = None
+    for service in compose["services"].values():
+        if isinstance(service, dict) and service.get("image") == image:
+            base = image.split("@", 1)[0]
+            if ":" in base.rsplit("/", 1)[-1]:
+                base = base.rsplit(":", 1)[0]
+            new_ref = f"{base}:{tag}"
+            service["image"] = new_ref
+    return new_ref
 
 
 class JobManager:
@@ -293,7 +374,7 @@ class JobManager:
             return {"ok": False, "error": str(exc), "hint": exc.hint}
 
     # -- queue -------------------------------------------------------------
-    def submit(self, kind: str, trigger: str = "manual", app: str | None = None) -> Job:
+    def submit(self, kind: str, trigger: str = "manual", app: str | None = None, args: dict | None = None) -> Job:
         with self._lock:
             pending = ([self.current] if self.current else []) + list(self.queue)
             if time.monotonic() < self._restart_until:
@@ -311,9 +392,11 @@ class JobManager:
                 title = "Update the updater"
             elif kind == "upgrade":
                 title = f"Upgrade {app}"
+            elif kind == "retag":
+                title = f"Change image tag of {app}"
             else:
                 title = f"Update {app}"
-            job = Job(kind=kind, title=title, trigger=trigger, app=app)
+            job = Job(kind=kind, title=title, trigger=trigger, app=app, args=args or {})
             self.queue.append(job)
             self._wake.notify()
             return job
@@ -525,6 +608,8 @@ class Runner:
                 self._run_all()
             elif job.kind == "self":
                 self._run_self()
+            elif job.kind == "retag":
+                self._run_retag()
             elif job.kind == "upgrade":
                 self._run_single(job.app, upgrade=True)
             else:
@@ -563,6 +648,34 @@ class Runner:
         self.job.app = self.job.current = app["name"]
         self.job.total = self.job.step = 1
         self._update_self(app, upgrade=False, force=False)
+
+    def _run_retag(self) -> None:
+        job, name = self.job, self.job.app
+        image, tag = job.args.get("image", ""), job.args.get("tag", "")
+        job.total = job.step = 1
+        job.current = name
+        app = self._find_app(name)
+        if app is None:
+            raise TrueNASError(f"App “{name}” was not found")
+        if not app["custom_app"]:
+            raise TrueNASError("Only custom apps can have their image tag changed here",
+                               "Catalog apps take their image from the catalog version; use Upgrade instead.")
+        if is_self(app):
+            raise TrueNASError("Change this updater's own tag in TrueNAS (Apps → Edit)")
+        if app["state"] in BUSY_STATES:
+            raise TrueNASError(f"App is {app['state'].lower()}. Try again when it finishes.")
+        config = self.nas.midclt("app.config", name, timeout=120)
+        compose = config.get("custom_compose_config") if isinstance(config, dict) else None
+        if not isinstance(compose, dict) or not isinstance(compose.get("services"), dict):
+            keys = ", ".join(sorted(config)) if isinstance(config, dict) else type(config).__name__
+            raise TrueNASError("Couldn't read this app's Compose config from TrueNAS", f"app.config returned: {keys or 'nothing'}")
+        new_ref = retag_compose(compose, image, tag)
+        if new_ref is None:
+            raise TrueNASError(f"No service uses the image {image}", "The app may have changed. Refresh and try again.")
+        job.write(f"Changing {image} → {new_ref}", "step")
+        self._midclt("app.update", name, {"custom_compose_config": compose}, job=True)
+        job.results[name] = {"status": "updated", "detail": f"{image} → {new_ref}"}
+        job.write(f"{name} now uses {new_ref}", "ok")
 
     def _find_app(self, name: str) -> dict | None:
         raw = self.nas.midclt("app.query", [["name", "=", name]], timeout=120) or []

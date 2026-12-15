@@ -19,7 +19,7 @@ from paramiko import SSHException
 
 from . import notify
 from .config import Config, ValidationError, validate
-from .jobs import JobManager, UpdateBusy
+from .jobs import TAG_RE, JobManager, UpdateBusy
 from .lifecycle import recent_entries
 from .scheduler import Scheduler
 from .truenas import TrueNASError
@@ -169,6 +169,15 @@ def update_app(name: str, body: dict = Body(default={})):
         raise HTTPException(400, "Unknown action")
     _require_configured()
     return jobs.submit(action, app=name).summary()
+
+
+@app.post("/api/apps/{name}/tag", status_code=202)
+def set_tag(name: str, body: dict = Body(...)):
+    image, tag = str(body.get("image") or ""), str(body.get("tag") or "").strip()
+    if not image or not TAG_RE.match(tag):
+        raise HTTPException(400, "Enter a valid image tag, e.g. 1.2.3 or latest")
+    _require_configured()
+    return jobs.submit("retag", app=name, args={"image": image, "tag": tag}).summary()
 
 
 @app.put("/api/apps/{name}/auto")

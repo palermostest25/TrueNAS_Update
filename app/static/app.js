@@ -376,7 +376,7 @@ function renderAppRows() {
   for (const el of $$("[data-count]")) el.textContent = counts[el.dataset.count] || "";
 
   const visible = apps.filter(appMatches);
-  const key = JSON.stringify([visible, S.filter, S.query, configured, apps.length,
+  const key = JSON.stringify([visible, S.filter, S.query, configured, apps.length, [...openPorts],
     visible.map((a) => appActivity(a.name)), st?.configured]);
   if (key === S.appsKey) return;
   S.appsKey = key;
@@ -404,6 +404,46 @@ function renderAppRows() {
 
 const shortImage = (image) =>
   String(image).replace(/^(?:index\.)?docker\.io\//, "").replace(/^library\//, "");
+
+const PORTS_SHOWN = 4;
+const openPorts = new Set();
+
+function tagChips(app) {
+  const tags = app.image_tags || [];
+  const many = tags.length > 1;
+  return tags.slice(0, 3).map((t) => {
+    const text = t.kind === "digest" ? `${t.repo} @${t.digest.slice(7, 15)}` : many ? `${t.repo}:${t.tag}` : t.tag;
+    const why = t.pinned
+      ? `Pinned to ${t.kind === "digest" ? "an exact digest" : "version " + t.tag}: updates only when you change the tag.`
+      : t.kind === "none" ? "No tag set (uses latest): follows new releases." : `“${t.tag}” follows new releases.`;
+    const edit = app.custom_app && !app.is_self;
+    const tip = `${t.image}\n${why}${edit ? "\nClick to change the tag." : ""}`;
+    const cls = `tag ${t.pinned ? "pinned" : "floating"}${app.custom_app ? " custom" : ""}`;
+    const label = `${t.pinned ? "Pinned " : ""}${esc(text)}`;
+    return edit
+      ? `<button type="button" class="${cls}" data-tag="${esc(app.name)}" data-image="${esc(t.image)}" title="${esc(tip)}">${label}</button>`
+      : `<span class="${cls}" title="${esc(tip)}">${label}</span>`;
+  }).join("");
+}
+
+function portLinks(app) {
+  const chips = tagChips(app);
+  const ports = app.state === "RUNNING" ? app.ports || [] : [];
+  if (!ports.length && !chips) return "";
+  const host = location.hostname;
+  const link = (p) => {
+    const url = `${p.scheme}://${host}:${p.port}${p.path || ""}`;
+    const tip = `${p.label ? p.label + " · " : ""}${url}`;
+    return `<a class="port${p.web ? " web" : ""}" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(tip)}">${p.web ? "Open " : ""}:${p.port}</a>`;
+  };
+  const open = openPorts.has(app.name);
+  const shown = open ? ports : ports.slice(0, PORTS_SHOWN);
+  const more = ports.length - shown.length;
+  const toggle = more > 0
+    ? `<button type="button" class="port more" data-ports="${esc(app.name)}">+${more}</button>`
+    : open && ports.length > PORTS_SHOWN ? `<button type="button" class="port more" data-ports="${esc(app.name)}">less</button>` : "";
+  return `<div class="app-ports">${chips}${shown.map(link).join("")}${toggle}</div>`;
+}
 
 function appRow(app, label) {
   const initial = esc(label.charAt(0).toUpperCase());
@@ -444,13 +484,50 @@ function appRow(app, label) {
   }
 
   return `<div class="app-row${app.auto ? "" : " excluded"}">
-    <div class="app-id">${icon}<div class="app-text"><div class="app-name" title="${esc(imageTitle)}">${esc(label)}</div><div class="app-meta" title="${esc(imageTitle)}">${esc(meta.join(" · ") || app.name)}</div></div></div>
+    <div class="app-id">${icon}<div class="app-text"><div class="app-name" title="${esc(imageTitle)}">${esc(label)}</div><div class="app-meta" title="${esc(imageTitle)}">${esc(meta.join(" · ") || app.name)}</div>${portLinks(app)}</div></div>
     <div class="app-state"><span class="state ${esc(state)}">${esc(stateLabel)}</span></div>
     <div class="app-update">${update}</div>
     <div class="app-auto"><label class="switch" title="${app.auto ? "Included in nightly updates" : "Skipped by nightly updates"}"><input type="checkbox" data-auto="${esc(app.name)}" ${app.auto ? "checked" : ""} aria-label="Nightly updates for ${esc(app.name)}"><span></span></label></div>
     <div class="app-actions">${actions}</div>
   </div>`;
 }
+
+function openTagDialog(name, image) {
+  const app = (S.apps?.apps || []).find((a) => a.name === name);
+  const info = app?.image_tags?.find((t) => t.image === image);
+  if (!info) return;
+  const dlg = $("#tagDialog");
+  dlg.dataset.app = name;
+  dlg.dataset.image = image;
+  $("#tagApp").textContent = app.title === name ? name : `${app.title} (${name})`;
+  $("#tagImage").textContent = info.repo;
+  $("#tagStatus").textContent = info.pinned
+    ? `Pinned to ${info.kind === "digest" ? info.digest : info.tag}. It only changes when you change this tag.`
+    : `Using “${info.tag}”, which follows new releases.`;
+  const input = $("#tagInput");
+  input.value = info.kind === "digest" ? "" : info.tag;
+  $("#tagError").textContent = "";
+  dlg.showModal();
+  input.select();
+}
+
+$("#tagCancel").addEventListener("click", () => $("#tagDialog").close());
+$("#tagForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const dlg = $("#tagDialog");
+  const btn = $("#tagSave");
+  btn.disabled = true;
+  try {
+    await api(`/api/apps/${encodeURIComponent(dlg.dataset.app)}/tag`, { method: "POST", body: { image: dlg.dataset.image, tag: $("#tagInput").value.trim() } });
+    dlg.close();
+    toast(`Changing tag for ${dlg.dataset.app}`, { sub: "TrueNAS pulls the new image and redeploys. Follow it in Activity." });
+    await poll();
+  } catch (err) {
+    $("#tagError").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 async function submitApp(name, action) {
   S.pending.add(name);
@@ -470,6 +547,15 @@ async function submitApp(name, action) {
 }
 
 $("#appRows").addEventListener("click", (e) => {
+  const tag = e.target.closest("[data-tag]");
+  if (tag) return openTagDialog(tag.dataset.tag, tag.dataset.image);
+  const more = e.target.closest("[data-ports]");
+  if (more) {
+    const name = more.dataset.ports;
+    openPorts.has(name) ? openPorts.delete(name) : openPorts.add(name);
+    S.appsKey = "";
+    return renderAppRows();
+  }
   const up = e.target.closest("[data-update]");
   if (up) return submitApp(up.dataset.update, "pull");
   const upg = e.target.closest("[data-upgrade]");

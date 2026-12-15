@@ -13,6 +13,8 @@ sudo midclt call -j app.pull_images reelflow '{"redeploy": true}'
 - **One-click upgrade** when the catalog has a newer app version (`app.upgrade`).
 - **Nightly updates** of every app at a time and on days you choose, with a per-app on/off switch.
 - **Smart redeploys:** after pulling, an app is only restarted if one of its images actually changed.
+- **Web UI links:** each running app lists its published ports as small links (the app's own web UI first, e.g. `Open :8095`). They open `http://<the address you used for this page>:<port>`.
+- **Pinned vs. floating image tags** are shown per app. For custom apps, click the tag to change it (e.g. `1.40.2` → `1.41.0`, or back to `latest`); the updater edits the Compose config and TrueNAS redeploys.
 - **Live log** of every run, including the exact commands sent. History survives restarts.
 - **Lifecycle log** with the Docker error, app, action and expandable output from TrueNAS.
 - **Notifications** to Discord, Slack, ntfy, Gotify or any JSON webhook.

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>App Updater</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/app.css?v=2">
+  <link rel="stylesheet" href="/static/app.css?v=5">
 </head>
 <body>
   <header class="topbar">
@@ -316,7 +316,23 @@
     </section>
   </main>
 
+  <dialog id="tagDialog" aria-labelledby="tagTitle">
+    <form id="tagForm" method="dialog">
+      <h2 id="tagTitle">Change image tag</h2>
+      <p class="faint"><span id="tagApp"></span> · <code id="tagImage"></code></p>
+      <p id="tagStatus"></p>
+      <label class="field-label" for="tagInput">New tag</label>
+      <input type="text" id="tagInput" placeholder="1.2.3 or latest" spellcheck="false" autocapitalize="off" autocomplete="off" required>
+      <p class="faint" style="font-size:12.5px">Saving updates the app’s Compose config and redeploys it. Use <code>latest</code> to follow new releases again.</p>
+      <p id="tagError" class="tag-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="tagCancel">Cancel</button>
+        <button type="submit" class="btn primary" id="tagSave">Save and redeploy</button>
+      </div>
+    </form>
+  </dialog>
+
   <div class="toasts" id="toasts" aria-live="polite"></div>
-  <script src="/static/app.js?v=3"></script>
+  <script src="/static/app.js?v=6"></script>
 </body>
 </html>
